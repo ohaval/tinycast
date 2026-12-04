@@ -1,0 +1,87 @@
+name: Fork CI
+
+# Fork-only, and only on ci/* branches: upstream has no pull-request check to run these.
+on:
+  push:
+    branches: ["ci/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # check-migrations refuses a shallow clone; blobs it never reads.
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Select Xcode 27
+        run: |
+          XCODE_PATH="$(find -E /Applications -maxdepth 1 -type d -regex '.*/Xcode_27(\.[0-9]+)*\.app' | sort -V | tail -n1)"
+          if [ -z "$XCODE_PATH" ]; then
+            echo "::error::No released Xcode 27.x found on this runner. Installed Xcodes:"
+            ls /Applications | grep -i xcode || true
+            exit 1
+          fi
+          echo "Using $XCODE_PATH"
+          echo "DEVELOPER_DIR=$XCODE_PATH/Contents/Developer" >> "$GITHUB_ENV"
+
+      - name: Install XcodeGen and SwiftLint
+        run: brew install xcodegen swiftlint
+
+      # Informational: a different XcodeGen version can reorder the project on its own.
+      - name: Project matches project.yml
+        continue-on-error: true
+        run: |
+          xcodegen generate
+          git diff --stat --exit-code -- Tinycast.xcodeproj
+
+      - name: Restore the committed project
+        run: git checkout -- Tinycast.xcodeproj
+
+      - name: Lint
+        run: ./Scripts/lint.sh
+
+      # Ad-hoc signed: the runner has no `Tinycast Self-Signed` identity.
+      - name: Test
+        run: |
+          set -o pipefail
+          xcodebuild test -project Tinycast.xcodeproj -scheme Tinycast \
+            -destination "platform=macOS,arch=$(uname -m)" \
+            -derivedDataPath build/DerivedData \
+            -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" \
+            CODE_SIGN_IDENTITY=- -quiet
+
+      # Informational: the catalog was edited by hand, so compare it with what the compiler extracts.
+      - name: Strings catalog matches the source
+        continue-on-error: true
+        run: |
+          ./Scripts/sync-strings.sh
+          git diff --stat --exit-code -- Tinycast/Resources/Localizable.xcstrings
+
+      - name: Package the Debug app
+        run: |
+          ditto -c -k --keepParent "build/DerivedData/Build/Products/Debug/Tinycast Dev.app" \
+            "$RUNNER_TEMP/Tinycast-Dev.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Tinycast-Dev-${{ github.sha }}
+          path: ${{ runner.temp }}/Tinycast-Dev.zip
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: TestResults-${{ github.sha }}
+          path: ${{ runner.temp }}/TestResults.xcresult
+          retention-days: 7
