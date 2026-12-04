@@ -337,6 +337,12 @@ struct SettingsFileTests {
         #expect(folder.path == target.resolvingSymlinksInPath().path)
     }
 
+    @Test func extraFoldersKeepTheirOrderAndDropRelativePaths() {
+        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+        let folders = AppPaths.extraFolders(["~/Dotfiles/team", "team", "/opt/tinycast-shared"])
+        #expect(folders.map(\.path) == [home + "/Dotfiles/team", "/opt/tinycast-shared"])
+    }
+
     @Test func choosingTheDefaultFolderClearsTheOverride() throws {
         let scratch = try ScratchDirectory()
         let folder = AppPaths.contentFolder(nil, named: "Snippets", applicationSupport: scratch.url)

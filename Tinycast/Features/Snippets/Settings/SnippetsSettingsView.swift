@@ -96,6 +96,25 @@ struct SnippetsSettingsView: View {
                 SettingsRowTitle(.snippetsLibrary, "Snippets Folder")
                 Text((snippetsStore.snippetsDirectory.path as NSString).abbreviatingWithTildeInPath)
             }
+
+            ForEach(settings.snippetsExtraFolders, id: \.self) { folder in
+                SettingsScopeRow(
+                    scope: folder, path: (folder as NSString).expandingTildeInPath, isMissing: false
+                ) {
+                    coordinator.removeExtraSnippetsFolder(folder)
+                }
+            }
+
+            LabeledContent {
+                Button("Add…", action: coordinator.addExtraSnippetsFolder)
+            } label: {
+                SettingsRowTitle(.snippetsLibrary, "Extra Folders")
+                Text(
+                    """
+                    Read after the snippets folder. A snippet is hidden when a folder before it has \
+                    one with the same file name, name or keyword.
+                    """)
+            }
         } header: {
             SettingsSectionHeader(.snippetsLibrary)
         }

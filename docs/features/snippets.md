@@ -11,6 +11,9 @@ another app.
   `StoredSnippet.ID` is the standardized source path, and an external rename is a delete plus a create.
   Across Macs, [iCloud Sync](icloud-sync.md) knows a snippet by its file name alone, since each Mac's
   folder differs; one deleted on another Mac goes to the Trash.
+- **The main folder wins.** An extra folder's snippet never takes over a file name, name or keyword
+  that a folder ahead of it holds, and nothing Tinycast creates, syncs or backs up lands in an extra
+  folder.
 - **The feature ships off, and its enable switch doubles as keyword-expansion consent.**
   `snippetsEnabled` is excluded from settings backups, and Accessibility (the only permission it needs,
   since the listen-only tap needs nothing more) may be requested **only** from that explicit Settings
@@ -40,6 +43,20 @@ points the library at another folder, absolute or under `~/`, as it is: nothing 
 `AppPaths.contentFolder` resolves it once, so a folder that is a symlink lists like any other, and
 `SnippetsStore.relocate` stops, swaps and reloads. The folder is excluded from backups, since it names
 a place on this Mac.
+
+**Extra Folders** in the same pane, or `snippets.extraFolders` in the settings file, lists folders read
+behind the main one, in order. `SnippetLibrary` loads the main folder first and then each extra one,
+and hides an extra snippet whose file name, name or keyword (each compared case-insensitively) a
+folder ahead of it already holds, whether or not that snippet is enabled. A hidden snippet claims
+nothing itself, and reappears as soon as the collision ends. Two snippets in one folder never hide
+each other. An extra folder is created when missing, watched like the main one, and one that cannot be
+listed is reported beside the malformed files while the rest still load.
+
+A snippet from an extra folder is edited, pinned and deleted in place. New and imported snippets go to
+the main folder, and only the main folder is [synced](icloud-sync.md) or [backed up](backup.md). The
+main folder listed again as an extra, or one extra listed twice, is read once. Changing only the extra
+folders reloads without first publishing an empty library, so the main folder's snippets keep their
+[shortcuts](#shortcuts).
 
 Debug (`com.abueammar.tinycast.dev`), beta, and stable therefore never share snippet files. The storage
 root and bundle identifier are injectable, so `SnippetsTests` uses its own temporary libraries.

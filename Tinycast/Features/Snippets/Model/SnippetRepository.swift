@@ -63,9 +63,13 @@ struct SnippetRepository: Sendable {
     struct Snapshot: Sendable, Equatable {
         let records: [StoredSnippet]
         let issues: [Issue]
+        /// Extra-folder files a snippet ahead of them hides; still on disk, so still watched.
+        var shadowedFiles: [URL] = []
 
         /// Every file still on disk: one that fails to parse is mid-edit, not deleted.
-        var fileIDs: Set<StoredSnippet.ID> { Set(records.map(\.id) + issues.map(\.id)) }
+        var fileIDs: Set<StoredSnippet.ID> {
+            Set(records.map(\.id) + issues.map(\.id) + shadowedFiles.map(\.standardizedFileURL.path))
+        }
     }
 
     struct Issue: Identifiable, Sendable, Equatable {
@@ -120,16 +124,43 @@ struct SnippetRepository: Sendable {
         snippetsDirectory: URL? = nil,
         mutationHooks: MutationHooks = MutationHooks()
     ) {
-        self.bundleIdentifier = bundleIdentifier
         let channelDirectory = applicationSupportRoot.appendingPathComponent(
             bundleIdentifier,
             isDirectory: true)
+        self.init(
+            bundleIdentifier: bundleIdentifier,
+            channelDirectory: channelDirectory,
+            snippetsDirectory: snippetsDirectory
+                ?? channelDirectory.appendingPathComponent("Snippets", isDirectory: true),
+            mutationHooks: mutationHooks)
+    }
+
+    private init(
+        bundleIdentifier: String, channelDirectory: URL, snippetsDirectory: URL,
+        mutationHooks: MutationHooks
+    ) {
+        self.bundleIdentifier = bundleIdentifier
         self.channelDirectory = channelDirectory
-        let snippetsDirectory =
-            snippetsDirectory ?? channelDirectory.appendingPathComponent("Snippets", isDirectory: true)
         self.snippetsDirectory = snippetsDirectory
         directoryLock = Self.directoryLocks.directoryLock(for: snippetsDirectory)
         self.mutationHooks = mutationHooks
+    }
+
+    /// The same channel over another folder, which is how an extra folder is read.
+    func reading(_ directory: URL) -> SnippetRepository {
+        SnippetRepository(
+            bundleIdentifier: bundleIdentifier, channelDirectory: channelDirectory,
+            snippetsDirectory: directory, mutationHooks: mutationHooks)
+    }
+
+    /// Symlinks resolved, so one folder reached by two paths is still one folder.
+    var directoryIdentity: String {
+        snippetsDirectory.standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
+    func owns(_ fileURL: URL) -> Bool {
+        let parent = fileURL.standardizedFileURL.deletingLastPathComponent()
+        return parent.resolvingSymlinksInPath().path == directoryIdentity
     }
 
     func load() throws(RepositoryError) -> Snapshot {
@@ -156,7 +187,7 @@ struct SnippetRepository: Sendable {
                     }
                 }
 
-                records.sort(by: recordOrder)
+                records.sort(by: Self.recordOrder)
                 issues.sort { $0.fileURL.path < $1.fileURL.path }
                 return Snapshot(records: records, issues: issues)
             }
@@ -383,11 +414,7 @@ struct SnippetRepository: Sendable {
 
     private func validatedFileURL(_ fileURL: URL) throws -> URL {
         let standardized = fileURL.standardizedFileURL
-        let parentPath = standardized.deletingLastPathComponent().resolvingSymlinksInPath().path
-        let snippetsPath = snippetsDirectory.standardizedFileURL.resolvingSymlinksInPath().path
-        guard parentPath == snippetsPath,
-            standardized.pathExtension.lowercased() == "md"
-        else {
+        guard owns(standardized), standardized.pathExtension.lowercased() == "md" else {
             throw RepositoryError.invalidFileLocation(fileURL)
         }
         return standardized
@@ -401,7 +428,7 @@ struct SnippetRepository: Sendable {
         return SnippetSourceRevision(content: content)
     }
 
-    private func recordOrder(_ lhs: StoredSnippet, _ rhs: StoredSnippet) -> Bool {
+    static func recordOrder(_ lhs: StoredSnippet, _ rhs: StoredSnippet) -> Bool {
         let comparison = lhs.snippet.name.localizedCaseInsensitiveCompare(rhs.snippet.name)
         if comparison != .orderedSame { return comparison == .orderedAscending }
         return lhs.id < rhs.id
@@ -440,4 +467,86 @@ struct SnippetRepository: Sendable {
         }
     }
 
+}
+
+/// The main snippets folder with the extra ones behind it, where an earlier folder wins.
+struct SnippetLibrary: Sendable {
+    /// What the folders ahead of one already hold, which a later snippet cannot take over.
+    private struct Claims {
+        private var fileNames: Set<String> = []
+        private var names: Set<String> = []
+        private var keywords: Set<String> = []
+
+        func cover(_ record: StoredSnippet) -> Bool {
+            fileNames.contains(Self.fileName(of: record)) || names.contains(Self.name(of: record))
+                || Self.keyword(of: record).map(keywords.contains) == true
+        }
+
+        mutating func insert(_ records: [StoredSnippet]) {
+            for record in records {
+                fileNames.insert(Self.fileName(of: record))
+                names.insert(Self.name(of: record))
+                if let keyword = Self.keyword(of: record) { keywords.insert(keyword) }
+            }
+        }
+
+        private static func fileName(of record: StoredSnippet) -> String {
+            record.fileURL.lastPathComponent.lowercased()
+        }
+
+        private static func name(of record: StoredSnippet) -> String {
+            record.snippet.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+
+        private static func keyword(of record: StoredSnippet) -> String? {
+            guard let keyword = record.snippet.keyword else { return nil }
+            let value = SnippetKeywordPolicy.Keyword(snippetID: record.id, value: keyword).value
+            return value.isEmpty ? nil : value
+        }
+    }
+
+    let primary: SnippetRepository
+    let extras: [SnippetRepository]
+
+    init(primary: SnippetRepository = SnippetRepository(), extraDirectories: [URL] = []) {
+        self.primary = primary
+        var seen: Set<String> = [primary.directoryIdentity]
+        extras = extraDirectories.map(primary.reading)
+            .filter { seen.insert($0.directoryIdentity).inserted }
+    }
+
+    var extraDirectories: [URL] { extras.map(\.snippetsDirectory) }
+    var directories: [URL] { [primary.snippetsDirectory] + extraDirectories }
+
+    /// An extra folder that cannot be listed is reported and skipped; only the main one throws.
+    func load() throws(SnippetRepository.RepositoryError) -> SnippetRepository.Snapshot {
+        let main = try primary.load()
+        var records = main.records
+        var issues = main.issues
+        var shadowedFiles: [URL] = []
+        var claims = Claims()
+        claims.insert(records)
+
+        for extra in extras {
+            do {
+                let loaded = try extra.load()
+                let kept = loaded.records.filter { !claims.cover($0) }
+                shadowedFiles += loaded.records.filter(claims.cover).map(\.fileURL)
+                records += kept
+                issues += loaded.issues
+                claims.insert(kept)
+            } catch {
+                issues.append(.init(fileURL: extra.snippetsDirectory, message: error.localizedDescription))
+            }
+        }
+
+        records.sort(by: SnippetRepository.recordOrder)
+        issues.sort { $0.fileURL.path < $1.fileURL.path }
+        return .init(records: records, issues: issues, shadowedFiles: shadowedFiles)
+    }
+
+    /// The folder a file sits in; an unknown one falls to the main folder, which refuses it.
+    func repository(owning fileURL: URL) -> SnippetRepository {
+        extras.first { $0.owns(fileURL) } ?? primary
+    }
 }

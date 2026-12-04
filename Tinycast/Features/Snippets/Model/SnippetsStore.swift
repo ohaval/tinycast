@@ -17,11 +17,13 @@ final class SnippetsStore {
     private(set) var operationError: String?
 
     private(set) var snippetsDirectory: URL
+    private(set) var extraDirectories: [URL]
     var onSnapshot: ((SnippetRepository.Snapshot) -> Void)?
 
-    private var repository: SnippetRepository
+    private var library: SnippetLibrary
     private let waitBeforeReload: @MainActor (Duration) async throws -> Void
-    @ObservationIgnored private var directoryWatcher: DispatchSourceFileSystemObject?
+    @ObservationIgnored private var shadowedFiles: [URL] = []
+    @ObservationIgnored private var directoryWatchers: [String: DispatchSourceFileSystemObject] = [:]
     @ObservationIgnored private var fileWatchers: [String: DispatchSourceFileSystemObject] = [:]
     @ObservationIgnored private(set) var reloadTask: Task<Void, Never>?
     @ObservationIgnored private var watcherRetryTask: Task<Void, Never>?
@@ -30,20 +32,21 @@ final class SnippetsStore {
     private var isStarted = false
 
     init(
-        repository: SnippetRepository = SnippetRepository(),
+        library: SnippetLibrary = SnippetLibrary(),
         waitBeforeReload: @escaping @MainActor (Duration) async throws -> Void = {
             try await Task.sleep(for: $0)
         }
     ) {
-        self.repository = repository
+        self.library = library
         self.waitBeforeReload = waitBeforeReload
-        snippetsDirectory = repository.snippetsDirectory
+        snippetsDirectory = library.primary.snippetsDirectory
+        extraDirectories = library.extraDirectories
     }
 
     isolated deinit {
         reloadTask?.cancel()
         watcherRetryTask?.cancel()
-        directoryWatcher?.cancel()
+        for source in directoryWatchers.values { source.cancel() }
         for source in fileWatchers.values { source.cancel() }
     }
 
@@ -63,16 +66,19 @@ final class SnippetsStore {
         stopWatchers()
     }
 
-    func relocate(to repository: SnippetRepository) async {
-        guard repository.snippetsDirectory != snippetsDirectory else { return }
+    func relocate(to library: SnippetLibrary) async {
+        guard library.directories != self.library.directories else { return }
+        let movesMainFolder = library.primary.snippetsDirectory != snippetsDirectory
         let wasStarted = isStarted
         stop()
-        self.repository = repository
-        snippetsDirectory = repository.snippetsDirectory
+        self.library = library
+        snippetsDirectory = library.primary.snippetsDirectory
+        extraDirectories = library.extraDirectories
         // Emptied first, so a folder that fails to load leaves no old snippet expanding.
-        if !snippets.isEmpty || !issues.isEmpty {
+        if movesMainFolder, !snippets.isEmpty || !issues.isEmpty || !shadowedFiles.isEmpty {
             snippets = []
             issues = []
+            shadowedFiles = []
             onSnapshot?(SnippetRepository.Snapshot(records: [], issues: []))
         }
         guard wasStarted else { return }
@@ -86,7 +92,7 @@ final class SnippetsStore {
 
     @discardableResult
     func create(_ snippet: Snippet) async throws -> StoredSnippet {
-        let record = try await performMutation { try $0.create(snippet) }
+        let record = try await performMutation { try $0.primary.create(snippet) }
         guard isStarted else { return record }
         var records = snippets.filter { $0.id != record.id }
         records.append(record)
@@ -98,7 +104,7 @@ final class SnippetsStore {
     @discardableResult
     func importSnippets(_ imported: [Snippet]) async throws -> [StoredSnippet] {
         guard !imported.isEmpty else { return [] }
-        let created = try await performMutation { try $0.create(imported) }
+        let created = try await performMutation { try $0.primary.create(imported) }
         guard isStarted else { return created }
         let createdIDs = Set(created.map(\.id))
         publishLocal(records: snippets.filter { !createdIDs.contains($0.id) } + created)
@@ -109,7 +115,7 @@ final class SnippetsStore {
     @discardableResult
     func save(_ record: StoredSnippet) async throws -> StoredSnippet {
         let saved = try await performMutation {
-            try $0.save(
+            try $0.repository(owning: record.fileURL).save(
                 record.snippet,
                 fileURL: record.fileURL,
                 expectedRevision: record.sourceRevision)
@@ -127,7 +133,7 @@ final class SnippetsStore {
             throw SnippetRepository.RepositoryError.fileNotFound(URL(fileURLWithPath: id))
         }
         try await performMutation {
-            try $0.delete(
+            try $0.repository(owning: record.fileURL).delete(
                 fileURL: record.fileURL,
                 expectedRevision: record.sourceRevision)
         }
@@ -138,10 +144,10 @@ final class SnippetsStore {
 
     // MARK: - Sync
 
-    /// Each file's bytes by name; nil unless the store is running and its folder has listed.
+    /// The main folder's bytes by file name; nil unless the store is running and has listed.
     func syncedFiles() async -> [String: Data]? {
         guard isStarted, state == .ready else { return nil }
-        let repository = repository
+        let repository = library.primary
         return await Task.detached(priority: .utility) { try? repository.files() }.value
     }
 
@@ -155,14 +161,14 @@ final class SnippetsStore {
     func applySynced(_ files: [String: Data], trashing names: Set<String>) async -> Bool {
         guard isStarted else { return false }
         let succeeded =
-            (try? await performMutation { try $0.apply(writing: files, trashing: names) }) != nil
+            (try? await performMutation { try $0.primary.apply(writing: files, trashing: names) }) != nil
         scheduleReload(after: .zero)
         return succeeded
     }
 
     func setAside(_ name: String) async -> Bool {
         guard isStarted else { return false }
-        let succeeded = (try? await performMutation { try $0.setAside(fileName: name) }) != nil
+        let succeeded = (try? await performMutation { try $0.primary.setAside(fileName: name) }) != nil
         scheduleReload(after: .zero)
         return succeeded
     }
@@ -189,22 +195,22 @@ final class SnippetsStore {
     }
 
     private func performMutation<Value: Sendable>(
-        _ operation: @escaping @Sendable (SnippetRepository) throws -> Value
+        _ operation: @escaping @Sendable (SnippetLibrary) throws -> Value
     ) async throws -> Value {
         reloadTask?.cancel()
         reloadTask = nil
         generation &+= 1
-        let repository = repository
+        let library = library
 
         let result = await Task.detached(priority: .utility) {
             do {
-                return RepositoryResult.success(try operation(repository))
+                return RepositoryResult.success(try operation(library))
             } catch let error as SnippetRepository.RepositoryError {
                 return RepositoryResult.failure(error)
             } catch {
                 return RepositoryResult.failure(
                     .io(
-                        fileURL: repository.snippetsDirectory,
+                        fileURL: library.primary.snippetsDirectory,
                         message: error.localizedDescription))
             }
         }.value
@@ -224,17 +230,17 @@ final class SnippetsStore {
         generation &+= 1
         let loadGeneration = generation
         if showLoadingState { state = .loading }
-        let repository = repository
+        let library = library
 
         let result = await Task.detached(priority: .utility) {
             do {
-                return RepositoryResult.success(try repository.load())
+                return RepositoryResult.success(try library.load())
             } catch let error as SnippetRepository.RepositoryError {
                 return RepositoryResult.failure(error)
             } catch {
                 return RepositoryResult.failure(
                     .io(
-                        fileURL: repository.snippetsDirectory,
+                        fileURL: library.primary.snippetsDirectory,
                         message: error.localizedDescription))
             }
         }.value
@@ -252,8 +258,9 @@ final class SnippetsStore {
     private func publishLocal(records: [StoredSnippet]) {
         apply(
             SnippetRepository.Snapshot(
-                records: records.sorted(by: recordOrder),
-                issues: issues))
+                records: records.sorted(by: SnippetRepository.recordOrder),
+                issues: issues,
+                shadowedFiles: shadowedFiles))
     }
 
     private func apply(_ snapshot: SnippetRepository.Snapshot) {
@@ -262,9 +269,11 @@ final class SnippetsStore {
             state == .ready
             && snippets == snapshot.records
             && issues == snapshot.issues
+            && shadowedFiles == snapshot.shadowedFiles
         if !isUnchanged {
             snippets = snapshot.records
             issues = snapshot.issues
+            shadowedFiles = snapshot.shadowedFiles
             state = .ready
             onSnapshot?(snapshot)
         }
@@ -295,13 +304,13 @@ final class SnippetsStore {
         watcherRetryTask = nil
 
         var changed = false
-        if directoryWatcher == nil {
-            changed = armDirectoryWatcher() || changed
+        let directoryPaths = library.directories.map(\.standardizedFileURL.path)
+        for path in directoryPaths where directoryWatchers[path] == nil {
+            changed = armDirectoryWatcher(path: path) || changed
         }
 
-        let desiredPaths = Set(
-            snapshot.records.map { $0.fileURL.standardizedFileURL.path }
-                + snapshot.issues.map { $0.fileURL.standardizedFileURL.path })
+        // A folder that failed to list is an issue too, and its directory watcher covers it.
+        let desiredPaths = snapshot.fileIDs.subtracting(directoryPaths)
         for path in Array(fileWatchers.keys) where !desiredPaths.contains(path) {
             fileWatchers.removeValue(forKey: path)?.cancel()
             changed = true
@@ -311,18 +320,20 @@ final class SnippetsStore {
         }
 
         // Retry while anything is unwatched; a failed file watcher blinds us like a missing one.
-        if directoryWatcher == nil || desiredPaths.contains(where: { fileWatchers[$0] == nil }) {
+        let isBlind =
+            directoryPaths.contains { directoryWatchers[$0] == nil }
+            || desiredPaths.contains { fileWatchers[$0] == nil }
+        if isBlind {
             scheduleWatcherRetry()
         }
         return changed
     }
 
     @discardableResult
-    private func armDirectoryWatcher() -> Bool {
-        let descriptor = Darwin.open(snippetsDirectory.path, O_EVTONLY)
+    private func armDirectoryWatcher(path: String) -> Bool {
+        let descriptor = Darwin.open(path, O_EVTONLY)
         guard descriptor >= 0 else { return false }
 
-        watcherGeneration &+= 1
         let installedGeneration = watcherGeneration
         let source = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: descriptor,
@@ -330,11 +341,11 @@ final class SnippetsStore {
             queue: .main)
         source.setEventHandler { [weak self] in
             MainActor.assumeIsolated {
-                self?.handleDirectoryEvent(generation: installedGeneration)
+                self?.handleDirectoryEvent(path: path, generation: installedGeneration)
             }
         }
         source.setCancelHandler { Darwin.close(descriptor) }
-        directoryWatcher = source
+        directoryWatchers[path] = source
         source.resume()
         return true
     }
@@ -360,9 +371,9 @@ final class SnippetsStore {
         return true
     }
 
-    private func handleDirectoryEvent(generation installedGeneration: Int) {
+    private func handleDirectoryEvent(path: String, generation installedGeneration: Int) {
         guard isStarted, installedGeneration == watcherGeneration,
-            let events = directoryWatcher?.data
+            let events = directoryWatchers[path]?.data
         else { return }
 
         if !events.isDisjoint(with: [.delete, .rename, .revoke]) {
@@ -389,8 +400,8 @@ final class SnippetsStore {
 
     private func stopWatchers() {
         watcherGeneration &+= 1
-        directoryWatcher?.cancel()
-        directoryWatcher = nil
+        for source in directoryWatchers.values { source.cancel() }
+        directoryWatchers.removeAll()
         for source in fileWatchers.values { source.cancel() }
         fileWatchers.removeAll()
     }
@@ -407,11 +418,5 @@ final class SnippetsStore {
             self.watcherRetryTask = nil
             await self.reload(showLoadingState: false)
         }
-    }
-
-    private func recordOrder(_ lhs: StoredSnippet, _ rhs: StoredSnippet) -> Bool {
-        let comparison = lhs.snippet.name.localizedCaseInsensitiveCompare(rhs.snippet.name)
-        if comparison != .orderedSame { return comparison == .orderedAscending }
-        return lhs.id < rhs.id
     }
 }

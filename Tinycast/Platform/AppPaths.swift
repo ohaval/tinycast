@@ -32,8 +32,17 @@ enum AppPaths {
         guard let chosen, isFolderPath(chosen) else {
             return applicationSupport().appending(path: name, directoryHint: .isDirectory)
         }
-        // Resolved once here, so a folder that is itself a symlink lists like any other.
-        return URL(filePath: (chosen as NSString).expandingTildeInPath, directoryHint: .isDirectory)
+        return resolvedFolder(chosen)
+    }
+
+    /// The folders a library reads besides its own, in the order chosen; a relative one is dropped.
+    static func extraFolders(_ chosen: [String]) -> [URL] {
+        chosen.filter(isFolderPath).map(resolvedFolder)
+    }
+
+    // Resolved once here, so a folder that is itself a symlink lists like any other.
+    private static func resolvedFolder(_ path: String) -> URL {
+        URL(filePath: (path as NSString).expandingTildeInPath, directoryHint: .isDirectory)
             .resolvingSymlinksInPath()
     }
 
@@ -46,7 +55,12 @@ enum AppPaths {
         let standard = contentFolder(nil, named: name, applicationSupport: applicationSupport())
             .resolvingSymlinksInPath()
         guard chosen.path != standard.path else { return nil }
-        return (chosen.path as NSString).abbreviatingWithTildeInPath
+        return folderSetting(for: chosen)
+    }
+
+    /// A folder as a setting stores it: symlinks resolved, `~`-relative where it can be.
+    static func folderSetting(for url: URL) -> String {
+        (url.standardizedFileURL.resolvingSymlinksInPath().path as NSString).abbreviatingWithTildeInPath
     }
 
     /// Absolute, or under `~/`, so the same path means the same folder on every Mac.

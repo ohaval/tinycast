@@ -84,6 +84,7 @@ enum SettingsFileKey: String, CaseIterable, Sendable {
     case notesCommands = "notes.commands"
     case snippetsShowInLauncher = "snippets.showInLauncher"
     case snippetsFolder = "snippets.folder"
+    case snippetsExtraFolders = "snippets.extraFolders"
     case snippetDefaultAction = "snippets.defaultAction"
     case snippetsCommands = "snippets.commands"
     case navigationEnabled = "navigation.enabled"

@@ -459,6 +459,11 @@ final class AppSettings {
         didSet { defaults.set(snippetsFolder, forKey: Key.snippetsFolder.rawValue) }
     }
 
+    /// Read behind the snippets folder, in this order; a snippet ahead of one here hides it.
+    var snippetsExtraFolders: [String] {
+        didSet { defaults.set(snippetsExtraFolders, forKey: Key.snippetsExtraFolders.rawValue) }
+    }
+
     var snippetDefaultAction: SnippetDefaultAction {
         didSet { defaults.set(snippetDefaultAction.rawValue, forKey: Key.snippetDefaultAction.rawValue) }
     }
@@ -777,6 +782,7 @@ final class AppSettings {
         case .snippetsEnabled: adopt(\.snippetsEnabled, from: stored)
         case .snippetsShowInLauncher: adopt(\.snippetsShowInLauncher, from: stored)
         case .snippetsFolder: adopt(\.snippetsFolder, from: stored)
+        case .snippetsExtraFolders: adopt(\.snippetsExtraFolders, from: stored)
         case .snippetDefaultAction: adopt(\.snippetDefaultAction, from: stored)
         case .navigationEnabled: adopt(\.navigationEnabled, from: stored)
         case .menuSearchDisabledApps: adopt(\.menuSearchDisabledApps, from: stored)
@@ -1011,6 +1017,7 @@ final class AppSettings {
             defaults.object(forKey: Key.snippetsShowInLauncher.rawValue) == nil
             || defaults.bool(forKey: Key.snippetsShowInLauncher.rawValue)
         snippetsFolder = defaults.string(forKey: Key.snippetsFolder.rawValue)
+        snippetsExtraFolders = defaults.stringArray(forKey: Key.snippetsExtraFolders.rawValue) ?? []
         snippetDefaultAction =
             defaults.string(forKey: Key.snippetDefaultAction.rawValue)
             .flatMap(SnippetDefaultAction.init) ?? .paste

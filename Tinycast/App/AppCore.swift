@@ -325,7 +325,7 @@ final class AppCore {
         appIndex = AppIndex(ranking: launcherRanking, aliases: aliases)
         let clipboardManager = ClipboardManager(store: clipboardStore, settings: settings)
         self.clipboardManager = clipboardManager
-        snippetsStore = SnippetsStore(repository: Self.snippetsRepository(for: settings))
+        snippetsStore = SnippetsStore(library: Self.snippetsLibrary(for: settings))
         textInjector = TextInjector(
             clipboardManager: clipboardManager,
             settings: settings)
@@ -801,7 +801,12 @@ final class AppCore {
                 $0.hotKeys.dictationHoldToTalk = $0.settings.dictationMode == .pushToTalk
                 $0.hotKeys.dictationEnabled = $0.settings.dictationEnabled
             })
-        track({ _ = $0.snippetsFolder }, reproject: { $0.applySnippetsFolder() })
+        track(
+            {
+                _ = $0.snippetsFolder
+                _ = $0.snippetsExtraFolders
+            },
+            reproject: { $0.applySnippetsFolder() })
     }
 
     private func observeFeatureSwitches() {
@@ -1036,8 +1041,8 @@ final class AppCore {
     }
 
     private func applySnippetsFolder() {
-        let repository = Self.snippetsRepository(for: settings)
-        Task { await snippetsStore.relocate(to: repository) }
+        let library = Self.snippetsLibrary(for: settings)
+        Task { await snippetsStore.relocate(to: library) }
     }
 
     private func applyNotesFolder() {
@@ -1045,9 +1050,11 @@ final class AppCore {
         Task { await notesStore.relocate(to: repository) }
     }
 
-    private static func snippetsRepository(for settings: AppSettings) -> SnippetRepository {
-        SnippetRepository(
-            snippetsDirectory: AppPaths.contentFolder(settings.snippetsFolder, named: "Snippets"))
+    private static func snippetsLibrary(for settings: AppSettings) -> SnippetLibrary {
+        SnippetLibrary(
+            primary: SnippetRepository(
+                snippetsDirectory: AppPaths.contentFolder(settings.snippetsFolder, named: "Snippets")),
+            extraDirectories: AppPaths.extraFolders(settings.snippetsExtraFolders))
     }
 
     private static func notesRepository(for settings: AppSettings) -> NotesRepository {

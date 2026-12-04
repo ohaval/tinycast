@@ -440,7 +440,10 @@ enum SettingsSearchCatalog {
             keywords: ["add", "keyword", "expansion"]),
         .init(
             .snippetsLibrary, "Snippets Folder",
-            keywords: ["reveal", "finder", "markdown", "files", "location", "path", "dotfiles"])
+            keywords: ["reveal", "finder", "markdown", "files", "location", "path", "dotfiles"]),
+        .init(
+            .snippetsLibrary, "Extra Folders",
+            keywords: ["additional", "multiple", "second", "shared", "team", "location", "path"])
     ]
 
     private static let navigation: [SettingsSearchEntry] = [

@@ -121,6 +121,10 @@ enum SettingsFileSchema {
             }
         case .snippetsShowInLauncher: return bind(settings, \.snippetsShowInLauncher)
         case .snippetsFolder: return bind(settings, \.snippetsFolder, accept: folder)
+        case .snippetsExtraFolders:
+            return bind(settings, \.snippetsExtraFolders) {
+                $0.allSatisfy(AppPaths.isFolderPath) ? $0 : nil
+            }
         case .snippetDefaultAction: return bind(settings, \.snippetDefaultAction)
         case .snippetsCommands: return launcher.commandsBinding(for: key, owner: .snippets)
         case .navigationEnabled: return bind(settings, \.navigationEnabled)

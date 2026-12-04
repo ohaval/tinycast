@@ -174,14 +174,53 @@ extension SnippetsTests {
         #expect(library.store.record(id: stopped.path) == nil)
     }
 
+    @Test func storeWatchesAnExtraFolderAndHidesItsSnippetBehindTheMainFolder() async throws {
+        let library = try WatchedLibrary(hasExtraFolder: true)
+        await library.store.start()
+        let shared = try library.write("shared.md", name: "Shared", text: "Team", in: library.extraDirectory)
+        try await library.awaitText("Team", at: shared)
+        #expect(library.store.extraDirectories == [library.extraDirectory])
+
+        let record = try #require(library.store.record(id: shared.path))
+        var edited = record
+        edited.snippet.text = "Edited"
+        try await library.store.save(edited)
+        #expect(try String(contentsOf: shared, encoding: .utf8).contains("Edited"))
+
+        let own = try library.write("own.md", name: "Shared", text: "Mine")
+        try await library.awaitText("Mine", at: own)
+        for await hidden in Observations({ library.store.record(id: shared.path) == nil })
+        where hidden { break }
+        try Task.checkCancellation()
+        #expect(library.store.snippets.map(\.id) == [own.path])
+        #expect(library.snapshots.last?.fileIDs.contains(shared.path) == true)
+    }
+
+    @Test func addingAnExtraFolderNeverPublishesTheMainFolderAsEmpty() async throws {
+        let library = try WatchedLibrary()
+        await library.store.start()
+        let own = try library.write("own.md", name: "Own", text: "Mine")
+        try await library.awaitText("Mine", at: own)
+        let published = library.snapshots.count
+
+        await library.store.relocate(
+            to: SnippetLibrary(primary: library.repository, extraDirectories: [library.extraDirectory]))
+
+        #expect(library.store.extraDirectories == [library.extraDirectory])
+        #expect(library.store.snippets.map(\.id) == [own.path])
+        #expect(library.snapshots.dropFirst(published).allSatisfy { $0.records.map(\.id) == [own.path] })
+    }
+
     @MainActor
     private final class WatchedLibrary {
         private let scratch: ScratchDirectory
         let repository: SnippetRepository
+        let extraDirectory: URL
         let store: SnippetsStore
         private(set) var snapshots: [SnippetRepository.Snapshot] = []
 
         init(
+            hasExtraFolder: Bool = false,
             waitBeforeReload: @escaping @MainActor (Duration) async throws -> Void = {
                 try await Task.sleep(for: $0)
             }
@@ -189,7 +228,11 @@ extension SnippetsTests {
             scratch = try ScratchDirectory("snippet-watcher")
             repository = SnippetRepository(
                 bundleIdentifier: "com.example.watcher", applicationSupportRoot: scratch.url)
-            store = SnippetsStore(repository: repository, waitBeforeReload: waitBeforeReload)
+            extraDirectory = scratch.url.appending(path: "extra", directoryHint: .isDirectory)
+            store = SnippetsStore(
+                library: SnippetLibrary(
+                    primary: repository, extraDirectories: hasExtraFolder ? [extraDirectory] : []),
+                waitBeforeReload: waitBeforeReload)
             store.onSnapshot = { [weak self] in self?.snapshots.append($0) }
         }
 

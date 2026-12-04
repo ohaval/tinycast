@@ -35485,6 +35485,58 @@
         }
       }
     },
+    "Choose another folder to read snippets from." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle einen weiteren Ordner aus, aus dem Textbausteine gelesen werden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige otra carpeta de la que leer fragmentos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez un autre dossier où lire des extraits."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スニペットを読み込む別のフォルダを選択します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스니펫을 읽어 올 다른 폴더를 선택하십시오."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha outra pasta da qual ler trechos."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите ещё одну папку, из которой читаются сниппеты."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选取另一个用于读取文本片段的文件夹。"
+          }
+        }
+      }
+    },
     "Choose at least one window for the room." : {
       "localizations" : {
         "de" : {
@@ -58667,6 +58719,58 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "扩展是第三方代码，因此扩展及其数据会保留在这台 Mac 上。"
+          }
+        }
+      }
+    },
+    "Extra Folders" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zusätzliche Ordner"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Carpetas adicionales"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dossiers supplémentaires"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "追加フォルダ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "추가 폴더"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pastas adicionais"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дополнительные папки"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "附加文件夹"
           }
         }
       }
@@ -102339,6 +102443,58 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "App 包中缺少 RaycastRuntime.generated.js。"
+          }
+        }
+      }
+    },
+    "Read after the snippets folder. A snippet is hidden when a folder before it has one with the same file name, name or keyword." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Werden nach dem Textbausteinordner gelesen. Ein Textbaustein wird ausgeblendet, wenn ein Ordner davor einen mit demselben Dateinamen, Namen oder Stichwort enthält."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se leen después de la carpeta de fragmentos. Un fragmento se oculta cuando una carpeta anterior tiene uno con el mismo nombre de archivo, nombre o palabra clave."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lus après le dossier des extraits. Un extrait est masqué lorsqu’un dossier qui le précède en contient un avec le même nom de fichier, le même nom ou le même mot-clé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スニペットフォルダの後に読み込まれます。前のフォルダに同じファイル名、名前、またはキーワードのスニペットがある場合、そのスニペットは非表示になります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스니펫 폴더 다음에 읽습니다. 앞선 폴더에 파일 이름, 이름 또는 키워드가 같은 스니펫이 있으면 해당 스니펫은 가려집니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lidas depois da pasta de trechos. Um trecho é ocultado quando uma pasta anterior tem um com o mesmo nome de arquivo, nome ou palavra-chave."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Читаются после папки сниппетов. Сниппет скрывается, если в папке перед ним есть сниппет с тем же именем файла, названием или ключевым словом."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在文本片段文件夹之后读取。如果前面的文件夹中有文件名、名称或关键词相同的文本片段，该文本片段会被隐藏。"
           }
         }
       }

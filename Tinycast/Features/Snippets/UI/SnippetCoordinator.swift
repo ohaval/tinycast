@@ -64,6 +64,24 @@ final class SnippetCoordinator {
         settings.snippetsFolder = nil
     }
 
+    /// Adds a folder read behind the main one, which is itself never an extra.
+    func addExtraSnippetsFolder() {
+        guard
+            let url = FolderPicker.choose(
+                message: String(localized: "Choose another folder to read snippets from."),
+                startingAt: store.snippetsDirectory)
+        else { return }
+        let folder = AppPaths.folderSetting(for: url)
+        guard folder != AppPaths.folderSetting(for: store.snippetsDirectory),
+            !settings.snippetsExtraFolders.contains(folder)
+        else { return }
+        settings.snippetsExtraFolders.append(folder)
+    }
+
+    func removeExtraSnippetsFolder(_ folder: String) {
+        settings.snippetsExtraFolders.removeAll { $0 == folder }
+    }
+
     /// The switch funnels here so enabling, which is also consent, confirms first.
     func setSnippetsEnabled(_ enabled: Bool) {
         guard enabled != settings.snippetsEnabled else { return }

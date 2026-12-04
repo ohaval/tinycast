@@ -264,6 +264,98 @@ extension SnippetsTests {
         #expect(writes.withLock { $0 } == ["External before save", "External before delete"])
     }
 
+    @Test func extraFoldersLoadBehindTheMainFolderWhichIsNeverReadTwice() throws {
+        let scratch = try ScratchDirectory("snippet-extra")
+        let main = Repository(bundleIdentifier: "com.example.extra", applicationSupportRoot: scratch.url)
+        let extra = scratch.url.appending(path: "team", directoryHint: .isDirectory)
+        let library = SnippetLibrary(primary: main, extraDirectories: [main.snippetsDirectory, extra, extra])
+        let own = try library.primary.create(Snippet(name: "Own", text: "Mine"))
+        let shared = try Self.write(Snippet(name: "Shared", text: "Theirs"), as: "shared.md", in: extra)
+
+        let snapshot = try library.load()
+        #expect(library.extraDirectories == [extra])
+        #expect(snapshot.records.map(\.id) == [own.id, shared.path])
+        #expect(snapshot.shadowedFiles.isEmpty)
+    }
+
+    @Test func mainFolderWinsAFileNameNameOrKeywordCollision() throws {
+        let scratch = try ScratchDirectory("snippet-extra-collisions")
+        let main = Repository(bundleIdentifier: "com.example.extra", applicationSupportRoot: scratch.url)
+        let extra = scratch.url.appending(path: "team", directoryHint: .isDirectory)
+        let library = SnippetLibrary(primary: main, extraDirectories: [extra])
+        let alpha = try main.create(Snippet(name: "Alpha", text: "Main", keyword: "!a"))
+        let hidden = [
+            try Self.write(Snippet(name: "Other", text: "File name"), as: "alpha.md", in: extra),
+            try Self.write(Snippet(name: "ALPHA", text: "Name"), as: "name.md", in: extra),
+            try Self.write(Snippet(name: "Gamma", text: "Keyword", keyword: "!A"), as: "keyword.md", in: extra)
+        ]
+        let delta = try Self.write(
+            Snippet(name: "Delta", text: "Kept", keyword: "!d"), as: "delta.md", in: extra)
+
+        let snapshot = try library.load()
+        #expect(snapshot.records.map(\.id) == [alpha.id, delta.path])
+        let hiddenIDs = Set(hidden.map(\.standardizedFileURL.path))
+        #expect(Set(snapshot.shadowedFiles.map(\.standardizedFileURL.path)) == hiddenIDs)
+        #expect(snapshot.fileIDs.isSuperset(of: hiddenIDs))
+    }
+
+    @Test func anEarlierExtraFolderWinsAndAHiddenSnippetClaimsNothing() throws {
+        let scratch = try ScratchDirectory("snippet-extra-order")
+        let main = Repository(bundleIdentifier: "com.example.extra", applicationSupportRoot: scratch.url)
+        let first = scratch.url.appending(path: "first", directoryHint: .isDirectory)
+        let second = scratch.url.appending(path: "second", directoryHint: .isDirectory)
+        let library = SnippetLibrary(primary: main, extraDirectories: [first, second])
+        let alpha = try main.create(Snippet(name: "Alpha", text: "Main"))
+        _ = try Self.write(Snippet(name: "Alpha", text: "Hidden", keyword: "!x"), as: "hidden.md", in: first)
+        let kilo = try Self.write(Snippet(name: "Kilo", text: "First"), as: "kilo.md", in: first)
+        _ = try Self.write(Snippet(name: "Kilo Two", text: "Second"), as: "kilo.md", in: second)
+        let xray = try Self.write(Snippet(name: "Xray", text: "Second", keyword: "!x"), as: "xray.md", in: second)
+
+        #expect(try library.load().records.map(\.id) == [alpha.id, kilo.path, xray.path])
+    }
+
+    @Test func anExtraFolderThatCannotBeListedIsReportedAndTheRestStillLoads() throws {
+        let scratch = try ScratchDirectory("snippet-extra-blocked")
+        let main = Repository(bundleIdentifier: "com.example.extra", applicationSupportRoot: scratch.url)
+        let blocked = scratch.url.appending(path: "blocked", directoryHint: .isDirectory)
+        try Data().write(to: scratch.url.appending(path: "blocked", directoryHint: .notDirectory))
+        let library = SnippetLibrary(primary: main, extraDirectories: [blocked])
+        _ = try main.create(Snippet(name: "Own", text: "Mine"))
+
+        let snapshot = try library.load()
+        #expect(snapshot.records.map(\.snippet.name) == ["Own"])
+        #expect(snapshot.issues.map(\.id) == [blocked.standardizedFileURL.path])
+    }
+
+    @Test func savingAndDeletingAnExtraSnippetGoesThroughItsOwnFolder() throws {
+        let scratch = try ScratchDirectory("snippet-extra-edit")
+        let main = Repository(bundleIdentifier: "com.example.extra", applicationSupportRoot: scratch.url)
+        let extra = scratch.url.appending(path: "team", directoryHint: .isDirectory)
+        let library = SnippetLibrary(primary: main, extraDirectories: [extra])
+        let shared = try Self.write(Snippet(name: "Shared", text: "One"), as: "shared.md", in: extra)
+        let record = try #require(try library.load().records.first)
+
+        #expect(throws: Repository.RepositoryError.invalidFileLocation(record.fileURL)) {
+            try main.delete(fileURL: record.fileURL, expectedRevision: record.sourceRevision)
+        }
+        let saved = try library.repository(owning: record.fileURL).save(
+            Snippet(name: "Shared", text: "Two"),
+            fileURL: record.fileURL, expectedRevision: record.sourceRevision)
+        #expect(try String(contentsOf: shared, encoding: .utf8).contains("Two"))
+
+        try library.repository(owning: saved.fileURL).delete(
+            fileURL: saved.fileURL, expectedRevision: saved.sourceRevision)
+        #expect(!FileManager.default.fileExists(atPath: shared.path))
+        #expect(try main.load().records.isEmpty)
+    }
+
+    private static func write(_ snippet: Snippet, as file: String, in directory: URL) throws -> URL {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appending(path: file)
+        try SnippetMarkdownSerializer.serialize(snippet).write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+
     private enum WriteResult: Sendable {
         case saved, conflict, failed(Repository.RepositoryError)
 

@@ -198,6 +198,8 @@ enum SettingsBackupCoverage {
             "Follows the language the person at this Mac reads, not the one who wrote the backup.",
         AppSettingsKey.snippetsFolder.rawValue:
             "Names a folder on this Mac; the one a backup lands on may not have it.",
+        AppSettingsKey.snippetsExtraFolders.rawValue:
+            "Names folders on this Mac; the one a backup lands on may not have them.",
         AppSettingsKey.notesFolder.rawValue:
             "Names a folder on this Mac; the one a backup lands on may not have it.",
         AppSettingsKey.settingsFileEnabled.rawValue:
