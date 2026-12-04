@@ -15,11 +15,22 @@ concurrency:
 
 jobs:
   test:
+    name: test (${{ matrix.name }})
     runs-on: xcode-27
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # The same suite on the fork's main tells a failure the runner causes from one the change causes.
+        include:
+          - name: change
+            ref: ""
+          - name: baseline
+            ref: main
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ matrix.ref }}
           # check-migrations refuses a shallow clone; blobs it never reads.
           fetch-depth: 0
           filter: blob:none
@@ -63,17 +74,20 @@ jobs:
 
       # Informational: the catalog was edited by hand, so compare it with what the compiler extracts.
       - name: Strings catalog matches the source
+        if: ${{ !cancelled() }}
         continue-on-error: true
         run: |
           ./Scripts/sync-strings.sh
           git diff --stat --exit-code -- Tinycast/Resources/Localizable.xcstrings
 
       - name: Package the Debug app
+        if: ${{ !cancelled() && matrix.name == 'change' }}
         run: |
           ditto -c -k --keepParent "build/DerivedData/Build/Products/Debug/Tinycast Dev.app" \
             "$RUNNER_TEMP/Tinycast-Dev.zip"
 
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && matrix.name == 'change' }}
         with:
           name: Tinycast-Dev-${{ github.sha }}
           path: ${{ runner.temp }}/Tinycast-Dev.zip
@@ -82,6 +96,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: TestResults-${{ github.sha }}
+          name: TestResults-${{ matrix.name }}-${{ github.sha }}
           path: ${{ runner.temp }}/TestResults.xcresult
           retention-days: 7
